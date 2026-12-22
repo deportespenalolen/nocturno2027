@@ -1360,7 +1360,7 @@ var CAUSALES_VERSION = 'bases-2027';
 
 /* Versión del archivo. Sirve para confirmar, mirando el pie del menú, si el
    navegador está mostrando la versión publicada o una copia guardada en caché. */
-var APP_VERSION = 'v2027.3 · Firebase';
+var APP_VERSION = 'v2027.4 · Firebase';
 
 var CAUSALES = [
   { causal: 'Amonestación — tarjeta amarilla (Regla 12)', tarjeta: 'amarilla', detalles: [
@@ -2061,7 +2061,7 @@ async function migrate(s,first){
  onlyAdmin();if(N27.busy)throw Error('Operación en curso');
  let list=receipts(s);if(first&&list.length<31)throw Error('El JSON contiene menos de los 31 adjuntos ya registrados. Compruebe el respaldo.');if(new Set(list.map(a=>a.id)).size!==list.length)throw Error('Referencias repetidas. Revise el respaldo.');
  let d=n27Dialog(first?'Primera carga · Nocturno 2027':'Verificar comprobantes'),p=document.createElement('p'),result=document.createElement('p');
- p.textContent=s.equipos.length+' equipos · '+s.partidos.length+' partidos · '+list.length+' adjuntos. Utilice el navegador original. Se conservan los archivos locales. La copia completa contiene información privada.';
+ p.textContent=s.equipos.length+' equipos · '+s.partidos.length+' partidos · '+list.length+' referencias a comprobantes. Para subir solo los datos, elija «Importar solo datos» si está disponible. Para recuperar los archivos use el navegador original. Conserve el JSON y los datos del navegador.';
  d.append(p,result);
  let close=control(d,'Cerrar',()=>d.close());
  let backup=control(d,'Descargar respaldo con adjuntos',async()=>{
@@ -2069,12 +2069,18 @@ async function migrate(s,first){
    let files=await localCopy(s);let a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify({estado:JSON.parse(clean(s)),adjuntos:files})],{type:'application/json'}));a.download='respaldo_privado_nocturno_'+Date.now()+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),30000);result.textContent='Respaldo generado. Guárdelo fuera de GitHub.'
   }catch(e){result.textContent='Respaldo incompleto. Revise los archivos locales. '+cloudError(e)}finally{backup.disabled=false}
  });
- let go=control(d,first?'Migrar y publicar datos':'Verificar y migrar faltantes',async()=>{
-  if(first&&!confirm('¿Usar este JSON como base inicial? Confirme que sea la copia más reciente.'))return;
+ let partial=first?control(d,'Importar solo datos',()=>run(true)):null;
+ let go=control(d,first?'Migrar datos y archivos juntos':'Verificar y migrar faltantes',()=>run(false));
+ async function run(defer){
+  if(N27.busy)return;
+  if(defer&&!confirm('¿Crear la base con los datos de este JSON? Se conservarán los pagos y las referencias a '+list.length+' comprobantes. Sus archivos quedarán pendientes. No vuelva a importar el JSON después.'))return;
+  if(partial)partial.disabled=true;
+  if(first&&!defer&&!confirm('¿Usar este JSON como base inicial? Confirme que sea la copia más reciente.')){partial.disabled=false;return;}
   go.disabled=close.disabled=backup.disabled=N27.busy=true;d.oncancel=e=>e.preventDefault();
   try{
    let failed=[],ok=0;
-   for(let a of list){
+   list.forEach(validateReceipt);
+   if(!defer)for(let a of list){
     result.textContent='Verificando '+(ok+failed.length+1)+' de '+list.length+'…';
     try{let b=await fileGet(a.id);if(b)await sendReceipt(a,b);else if(!await readReceipt(a))throw Error('No está en este navegador ni en línea');ok++}
     catch(e){failed.push((a.name||a.id)+' ('+a.id+'): '+cloudError(e))}
@@ -2089,15 +2095,15 @@ async function migrate(s,first){
      if(!prev.exists)tx.set(back,{json:j,ts:new Date().toISOString()});
      tx.set(FIREBASE_DOC_REF,{json:j,actualizadoEn:firebase.firestore.FieldValue.serverTimestamp()})
     });
-    alert('Base inicial creada. '+ok+' adjuntos verificados. Ingrese nuevamente.');N27.busy=false;location.reload()
+    alert(defer?'Datos guardados en línea. Quedan '+list.length+' comprobantes por verificar. Ingrese de nuevo. En el navegador original use Verificar y migrar comprobantes en Pagos.':'Base inicial creada. '+ok+' adjuntos verificados. Ingrese nuevamente.');N27.busy=false;location.reload()
    }
-  }catch(e){result.textContent=cloudError(e)}finally{go.disabled=close.disabled=backup.disabled=N27.busy=false;d.oncancel=null}
- })
+  }catch(e){result.textContent=cloudError(e)}finally{go.disabled=close.disabled=backup.disabled=N27.busy=false;d.oncancel=null;if(partial)partial.disabled=false}
+ }
 }
 function firstImport(){
  let d=n27Dialog('Base de datos vacía'),p=document.createElement('p');p.textContent='Seleccione el JSON normal más reciente exportado desde el PC original. No use una copia vacía.';d.append(p);
  let input=document.createElement('input');input.type='file';input.accept='.json';d.append(input);
- input.onchange=async()=>{try{let x=JSON.parse(await input.files[0].text());if(!validarEstado(x)||!x.equipos.length||!x.partidos.length||!Array.isArray(x.cobros)||!/nocturno/i.test(String(x.torneo)))throw Error('Elija un JSON de Nocturno 2027 con equipos, partidos y cobros.');await migrate(x,true)}catch(e){alert(cloudError(e))}finally{input.value=''}};
+ input.onchange=async()=>{try{let x=JSON.parse(await input.files[0].text());if(!validarEstado(x)||x.equipos.length<28||x.partidos.length<57||!Array.isArray(x.cobros)||x.cobros.length<60||!/nocturno.*2027/i.test(String(x.torneo)))throw Error('Elija un JSON de Nocturno 2027 con equipos, partidos y cobros.');await migrate(x,true)}catch(e){alert(cloudError(e))}finally{input.value=''}};
  control(d,'Salir',()=>location.reload());d.oncancel=e=>e.preventDefault()
 }
 function halt(m){N27.block=true;READ_ONLY=true;clearTimeout(SAVE_TIMER);SAVE_QUEUED=false;enterReadOnlyMode();setSaveStatus('soloLectura');alert(m+' No se sobrescribió el estado remoto. Descargue una copia local antes de recargar.')}
@@ -12831,7 +12837,7 @@ document.addEventListener('DOMContentLoaded', async function(){
   setSaveStatus('sinLinea');
   mostrarLogin('');  // la plataforma queda bloqueada hasta que alguien ingrese
 
-  one('versionLogin').textContent='Nocturno 2027 · Guardado en línea · v2027.3';
+  one('versionLogin').textContent='Nocturno 2027 · Guardado en línea · v2027.4';
 });
 </script>
 </body>
